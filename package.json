@@ -1,0 +1,35 @@
+{
+  "name": "may_kyi-webapp",
+  "version": "1.0.0",
+  "description": "",
+  "main": "index.js",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/KhantMinHtinkmh/may_kyi-webapp.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/KhantMinHtinkmh/may_kyi-webapp/issues"
+  },
+  "homepage": "https://github.com/KhantMinHtinkmh/may_kyi-webapp#readme",
+  "dependencies": {
+    "@supabase/supabase-js": "^2.49.1",
+    "marked": "^15.0.7",
+    "next": "^15.5.31",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "@types/react": "^19.0.10",
+    "@types/react-dom": "^19.0.4",
+    "typescript": "^5.8.2"
+  }
+}
