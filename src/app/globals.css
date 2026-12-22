@@ -82,6 +82,11 @@ img { max-width: 100%; display: block; }
   color: var(--muted);
   text-transform: uppercase;
 }
+.welcome-offer {
+  margin-top: 10px;
+  color: var(--gold);
+  font-size: 13px;
+}
 
 .panel {
   background: var(--glass);

@@ -120,6 +120,7 @@ export function TarotReader() {
   const [topupError, setTopupError] = useState<string | null>(null);
   const [topupNotice, setTopupNotice] = useState<string | null>(null);
   const [topupBusy, setTopupBusy] = useState(false);
+  const [welcomeNotice, setWelcomeNotice] = useState<string | null>(null);
   const [narrow, setNarrow] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const readingLock = useRef(false);
@@ -195,6 +196,9 @@ export function TarotReader() {
         window.localStorage.setItem(WALLET_STORAGE_KEY, row.wallet_id);
         setWalletId(row.wallet_id);
         setBalance(Number(row.balance ?? 0));
+      }
+      if (row?.bonus_granted) {
+        setWelcomeNotice("30 free coins were added to your wallet. / ဒင်္ဂါး ၃၀ အခမဲ့ ထည့်ပြီးပါပြီ။");
       }
     };
     syncUser();
@@ -495,6 +499,7 @@ export function TarotReader() {
               onClick={async () => {
                 await supabase.auth.signOut();
                 setUser(null);
+                setWelcomeNotice(null);
               }}
             >
               Sign out
@@ -510,6 +515,8 @@ export function TarotReader() {
       <header className="hero">
         <h1>✦ TAROT READING ✦</h1>
         <p>Reveal your path through the cards</p>
+        {!user ? <div className="welcome-offer">New accounts get 30 free coins. / အကောင့်အသစ်အတွက် ဒင်္ဂါး ၃၀ အခမဲ့</div> : null}
+        {welcomeNotice ? <div className="notice">{welcomeNotice}</div> : null}
       </header>
 
       <section className="panel">

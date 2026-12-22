@@ -90,6 +90,9 @@ export default function LoginPage() {
         <p className="step-my">
           {mode === "signin" ? "အကောင့်ဝင်ရန်" : "အကောင့်အသစ် ဖွင့်ရန်"} · coins stay with this wallet
         </p>
+        {mode === "signup" ? (
+          <p className="notice" style={{ marginTop: 10 }}>New accounts get 30 free coins. / အကောင့်အသစ်အတွက် ဒင်္ဂါး ၃၀ အခမဲ့</p>
+        ) : null}
         <div className="mode-switch">
           <button type="button" className={`topic-btn ${mode === "signin" ? "active" : ""}`} onClick={() => setMode("signin")}>
             Sign in
