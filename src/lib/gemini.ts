@@ -78,28 +78,32 @@ export async function streamGeminiReading(prompt: string): Promise<ReadableStrea
     async start(controller) {
       let buffer = "";
       try {
+        const emitSseLine = (line: string) => {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith("data:")) return;
+          const data = trimmed.slice(5).trim();
+          if (!data || data === "[DONE]") return;
+          try {
+            const json = JSON.parse(data) as {
+              candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+            };
+            const text = json.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("") ?? "";
+            if (text) controller.enqueue(encoder.encode(text));
+          } catch {
+            // Ignore incomplete SSE fragments.
+          }
+        };
+
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
           const chunks = buffer.split("\n");
           buffer = chunks.pop() ?? "";
-          for (const line of chunks) {
-            const trimmed = line.trim();
-            if (!trimmed.startsWith("data:")) continue;
-            const data = trimmed.slice(5).trim();
-            if (!data || data === "[DONE]") continue;
-            try {
-              const json = JSON.parse(data) as {
-                candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
-              };
-              const text = json.candidates?.[0]?.content?.parts?.map((part) => part.text ?? "").join("") ?? "";
-              if (text) controller.enqueue(encoder.encode(text));
-            } catch {
-              // Ignore incomplete SSE fragments.
-            }
-          }
+          for (const line of chunks) emitSseLine(line);
         }
+        buffer += decoder.decode();
+        if (buffer.trim()) emitSseLine(buffer);
         controller.close();
       } catch (error) {
         controller.error(error);

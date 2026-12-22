@@ -11,11 +11,24 @@ interface CardPick {
   reversed?: boolean;
 }
 
-async function refundCoins(walletId: string, cost: number, balanceAfterSpend: number) {
-  await supabase
-    .from("coin_wallets")
-    .update({ balance: balanceAfterSpend + cost })
-    .eq("wallet_id", walletId);
+async function refundCoins(walletId: string, cost: number) {
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const { data: wallet, error } = await supabase
+      .from("coin_wallets")
+      .select("balance")
+      .eq("wallet_id", walletId)
+      .maybeSingle();
+    if (error || !wallet) return;
+    const current = Number(wallet.balance ?? 0);
+    const { data: updated, error: updateError } = await supabase
+      .from("coin_wallets")
+      .update({ balance: current + cost, updated_at: new Date().toISOString() })
+      .eq("wallet_id", walletId)
+      .eq("balance", current)
+      .select("balance")
+      .maybeSingle();
+    if (!updateError && updated) return;
+  }
 }
 
 export async function POST(request: Request) {
@@ -39,9 +52,29 @@ export async function POST(request: Request) {
     if (!walletId) {
       return NextResponse.json({ message: "Sign in to use coins for a reading." }, { status: 401 });
     }
-    if (!accessToken || !body.userId) {
+    if (!accessToken) {
       return NextResponse.json({ message: "Sign in to use coins for a reading." }, { status: 401 });
     }
+
+    const userClient = createUserClient(accessToken);
+    const { data: authData, error: authError } = await userClient.auth.getUser();
+    const authedUser = authData.user;
+    if (authError || !authedUser) {
+      return NextResponse.json({ message: "Sign in to use coins for a reading." }, { status: 401 });
+    }
+    if (body.userId && body.userId !== authedUser.id) {
+      return NextResponse.json({ message: "Sign in to use coins for a reading." }, { status: 401 });
+    }
+
+    const { data: wallet } = await supabase
+      .from("coin_wallets")
+      .select("wallet_id, user_id, balance")
+      .eq("wallet_id", walletId)
+      .maybeSingle();
+    if (!wallet || wallet.user_id !== authedUser.id) {
+      return NextResponse.json({ message: "This wallet is not linked to the signed-in account." }, { status: 403 });
+    }
+
     if (!spread) {
       return NextResponse.json({ message: "Unknown spread." }, { status: 400 });
     }
@@ -116,7 +149,7 @@ export async function POST(request: Request) {
         cards: cards.map((card) => ({ name: card.name, reversed: card.reversed })),
       });
     } catch (error) {
-      await refundCoins(walletId, spread.coins, spentBalance);
+      await refundCoins(walletId, spread.coins);
       return NextResponse.json(
         { message: error instanceof Error ? error.message : "Could not prepare the reading." },
         { status: 500 }
@@ -127,7 +160,7 @@ export async function POST(request: Request) {
     try {
       geminiStream = await streamGeminiReading(prompt);
     } catch (error) {
-      await refundCoins(walletId, spread.coins, spentBalance);
+      await refundCoins(walletId, spread.coins);
       const message =
         error instanceof Error && error.message === "READING_UNAVAILABLE"
           ? "The reading service is not configured on this server."
@@ -135,10 +168,17 @@ export async function POST(request: Request) {
       return NextResponse.json({ message }, { status: 503 });
     }
 
-    const userClient = createUserClient(accessToken);
     const reader = geminiStream.getReader();
     const decoder = new TextDecoder();
     let fullText = "";
+    let finished = false;
+    let refunded = false;
+
+    const refundOnce = async () => {
+      if (refunded) return;
+      refunded = true;
+      await refundCoins(walletId, spread.coins);
+    };
 
     const stream = new ReadableStream<Uint8Array>({
       async start(controller) {
@@ -149,16 +189,16 @@ export async function POST(request: Request) {
             fullText += decoder.decode(value, { stream: true });
             controller.enqueue(value);
           }
+          fullText += decoder.decode();
 
           if (!fullText.trim()) {
-            await refundCoins(walletId, spread.coins, spentBalance);
-            controller.enqueue(new TextEncoder().encode("The cards stayed silent. Please try again."));
-            controller.close();
+            await refundOnce();
+            controller.error(new Error("The cards stayed silent. Please try again."));
             return;
           }
 
           const { error: insertError } = await userClient.from("tarot_readings").insert({
-            user_id: body.userId,
+            user_id: authedUser.id,
             reading_code: generateReadingCode(),
             seeker_name: body.seekerName?.trim() || "Seeker",
             category: categoryForTopic(spread.topic),
@@ -174,7 +214,7 @@ export async function POST(request: Request) {
 
           if (insertError) {
             const fallback = await supabase.from("tarot_readings").insert({
-              user_id: body.userId,
+              user_id: authedUser.id,
               reading_code: generateReadingCode(),
               seeker_name: body.seekerName?.trim() || "Seeker",
               category: categoryForTopic(spread.topic),
@@ -192,14 +232,18 @@ export async function POST(request: Request) {
             }
           }
 
+          finished = true;
           controller.close();
         } catch (error) {
-          await refundCoins(walletId, spread.coins, spentBalance);
+          await refundOnce();
           controller.error(error);
         }
       },
       cancel() {
         reader.cancel().catch(() => undefined);
+        if (!finished) {
+          void refundOnce();
+        }
       },
     });
 

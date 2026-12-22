@@ -19,13 +19,47 @@ import {
 import { supabase, type CoinTopupRecord, type PaymentMethod } from "@/lib/supabase";
 
 marked.setOptions({ gfm: true, breaks: true });
+
+function escapeAttr(value: string): string {
+  return value
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function safeHref(href?: string | null): string {
+  if (!href) return "";
+  const trimmed = href.trim();
+  if (/^(https?:|mailto:)/i.test(trimmed)) return trimmed;
+  if (trimmed.startsWith("#") || trimmed.startsWith("/")) return trimmed;
+  return "";
+}
+
 marked.use({
   renderer: {
     html() {
       return "";
     },
+    link({ href, title, tokens }) {
+      const label = this.parser.parseInline(tokens);
+      const safe = safeHref(href);
+      if (!safe) return label;
+      const titleAttr = title ? ` title="${escapeAttr(title)}"` : "";
+      return `<a href="${escapeAttr(safe)}"${titleAttr} rel="noopener noreferrer">${label}</a>`;
+    },
+    image({ href, title, text }) {
+      const safe = safeHref(href);
+      if (!safe) return escapeAttr(text || "");
+      const titleAttr = title ? ` title="${escapeAttr(title)}"` : "";
+      return `<img src="${escapeAttr(safe)}" alt="${escapeAttr(text || "")}"${titleAttr} />`;
+    },
   },
 });
+
+function renderReadingHtml(markdown: string): string {
+  return marked.parse(markdown, { async: false }) as string;
+}
 
 const WALLET_STORAGE_KEY = "maykyi_wallet_id";
 
@@ -88,6 +122,8 @@ export function TarotReader() {
   const [topupBusy, setTopupBusy] = useState(false);
   const [narrow, setNarrow] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
+  const readingLock = useRef(false);
+  const readingSeq = useRef(0);
   const deckRef = useRef<HTMLDivElement | null>(null);
   const drag = useRef({ startX: 0, scroll: 0, moved: false, active: false });
   const questionRef = useRef<HTMLTextAreaElement | null>(null);
@@ -178,6 +214,8 @@ export function TarotReader() {
     (nextSpread: SpreadDefinition) => {
       abortRef.current?.abort();
       abortRef.current = null;
+      readingSeq.current += 1;
+      readingLock.current = false;
       const order = shuffleDeck();
       setFan(
         order.map((id) => ({
@@ -216,7 +254,12 @@ export function TarotReader() {
       setTopupOpen(true);
       return;
     }
+    if (readingLock.current) return;
+    readingLock.current = true;
+    const seq = readingSeq.current + 1;
+    readingSeq.current = seq;
 
+    abortRef.current?.abort();
     setConsulting(true);
     setReadError(null);
     setReading("");
@@ -227,14 +270,33 @@ export function TarotReader() {
     try {
       const { data: sessionData } = await supabase.auth.getSession();
       const token = sessionData.session?.access_token;
+      if (!token) {
+        throw new Error("Sign in to spend coins on a reading. / ဟောစာတမ်းအတွက် ဒင်္ဂါးသုံးရန် အကောင့်ဝင်ပါ။");
+      }
+
+      const { data: synced, error: syncError } = await supabase.rpc("sync_user_coin_wallet", {
+        p_user_id: user.id,
+        p_fallback_wallet_id: walletId,
+      });
+      if (syncError) {
+        throw new Error("Could not link your coin wallet. Please try again.");
+      }
+      const syncedRow = Array.isArray(synced) ? synced[0] : synced;
+      const spendWalletId = (syncedRow?.wallet_id as string | undefined) || walletId;
+      if (syncedRow?.wallet_id) {
+        window.localStorage.setItem(WALLET_STORAGE_KEY, syncedRow.wallet_id);
+        setWalletId(syncedRow.wallet_id);
+        setBalance(Number(syncedRow.balance ?? 0));
+      }
+
       const response = await fetch("/api/readings", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: `Bearer ${token ?? ""}`,
+          Authorization: `Bearer ${token}`,
         },
         body: JSON.stringify({
-          walletId,
+          walletId: spendWalletId,
           userId: user.id,
           seekerName: user.name,
           layout: activeSpread.id,
@@ -247,6 +309,7 @@ export function TarotReader() {
       const nextBalance = response.headers.get("X-Coin-Balance");
       if (nextBalance) setBalance(Number(nextBalance));
 
+      if (seq !== readingSeq.current) return;
       if (!response.ok) {
         const payload = (await response.json().catch(() => null)) as { message?: string; code?: string } | null;
         if (payload?.code === "INSUFFICIENT_COINS") setTopupOpen(true);
@@ -260,16 +323,29 @@ export function TarotReader() {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
+        if (seq !== readingSeq.current) return;
         text += decoder.decode(value, { stream: true });
         setReading(text);
-        setReadingHtml(marked.parse(text) as string);
+        setReadingHtml(renderReadingHtml(text));
       }
-      if (!text.trim()) throw new Error("The cards stayed silent. Please try again.");
+      text += decoder.decode();
+      if (seq !== readingSeq.current) return;
+      if (text.trim()) {
+        setReading(text);
+        setReadingHtml(renderReadingHtml(text));
+      }
+      if (!text.trim() || text.trim() === "The cards stayed silent. Please try again.") {
+        throw new Error("The cards stayed silent. Please try again.");
+      }
     } catch (error) {
-      if ((error as Error).name === "AbortError") return;
+      if ((error as Error).name === "AbortError" || seq !== readingSeq.current) return;
       setReadError(error instanceof Error ? error.message : "An error occurred while consulting the cards. Please try again.");
+      if (walletId) void syncWallet(walletId);
     } finally {
-      setConsulting(false);
+      if (seq === readingSeq.current) {
+        readingLock.current = false;
+        setConsulting(false);
+      }
     }
   };
 
@@ -399,6 +475,10 @@ export function TarotReader() {
   const rows = spread
     ? Math.max(...spread.positions.map((p) => (narrow && p.mobile ? p.mobile.y : p.y)))
     : 1;
+  const activeLifts = spread
+    ? spread.positions.map((position) => (narrow && position.mobile ? position.mobile.lift : position.lift) || 0)
+    : [];
+  const maxLift = activeLifts.length ? Math.max(...activeLifts) : 0;
 
   return (
     <div className="page">
@@ -544,6 +624,23 @@ export function TarotReader() {
             onMouseLeave={() => {
               drag.current.active = false;
             }}
+            onTouchStart={(event) => {
+              const touch = event.touches[0];
+              drag.current = {
+                startX: touch.pageX,
+                scroll: deckRef.current?.scrollLeft ?? 0,
+                moved: false,
+                active: true,
+              };
+            }}
+            onTouchMove={(event) => {
+              const touch = event.touches[0];
+              if (!touch) return;
+              if (Math.abs(touch.pageX - drag.current.startX) > 8) drag.current.moved = true;
+            }}
+            onTouchEnd={() => {
+              drag.current.active = false;
+            }}
           >
             {fan.map((card, index) => (
               <button
@@ -581,7 +678,7 @@ export function TarotReader() {
               {spread.positions.map((position, index) => {
                 const pick = picks[index];
                 const place = narrow && position.mobile ? position.mobile : position;
-                const lift = narrow && position.mobile ? position.mobile.lift : position.lift;
+                const lift = (narrow && position.mobile ? position.mobile.lift : position.lift) || 0;
                 return (
                   <div
                     key={`${spread.id}-slot-${index}`}
@@ -589,7 +686,7 @@ export function TarotReader() {
                     style={{
                       gridColumn: place.x,
                       gridRow: place.y,
-                      marginTop: lift ? lift * 10 : 0,
+                      marginTop: (maxLift - lift) * 18,
                     }}
                   >
                     <div className="slot-label">{position.cross ? "" : position.label}</div>
@@ -645,7 +742,12 @@ export function TarotReader() {
               {readError ? (
                 <div className="error-box">
                   {readError}{" "}
-                  <button type="button" className="ghost-btn" onClick={() => spread && picks.length === spread.positions.length && startReading(picks, spread)}>
+                  <button
+                    type="button"
+                    className="ghost-btn"
+                    disabled={consulting}
+                    onClick={() => spread && picks.length === spread.positions.length && startReading(picks, spread)}
+                  >
                     Try again
                   </button>
                 </div>
