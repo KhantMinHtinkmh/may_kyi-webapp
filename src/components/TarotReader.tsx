@@ -7,7 +7,6 @@ import { PaymentPanel } from "@/components/PaymentPanel";
 import { CARD_BY_ID, shuffleDeck, TAROT_DECK } from "@/lib/deck";
 import {
   COIN_TOPUP_PACKS,
-  generateTopupCode,
   generateWalletId,
   myanmarDigits,
   SPREADS,
@@ -431,38 +430,49 @@ export function TarotReader() {
         { wallet_id: walletId, display_name: topupName.trim(), updated_at: new Date().toISOString() },
         { onConflict: "wallet_id", ignoreDuplicates: true }
       );
-      const topupCode = generateTopupCode();
-      let receiptUrl: string | null = null;
+      let receiptPath: string | null = null;
       if (topupFile) {
         const ext = topupFile.name.split(".").pop()?.toLowerCase() || "jpg";
-        const filePath = `topup-${topupCode.toLowerCase()}-${Date.now()}.${ext}`;
+        const filePath = `topup-${Date.now()}.${ext}`;
         const { error: uploadError } = await supabase.storage
           .from("tarot-receipts")
           .upload(filePath, topupFile, { cacheControl: "3600", upsert: false });
         if (uploadError) throw new Error(uploadError.message);
-        receiptUrl = supabase.storage.from("tarot-receipts").getPublicUrl(filePath).data.publicUrl;
+        receiptPath = filePath;
       }
-      const { data: created, error } = await supabase
-        .from("coin_topups")
-        .insert({
-          topup_code: topupCode,
-          wallet_id: walletId,
-          user_name: topupName.trim(),
-          coins: pack.coins,
-          amount_mmk: pack.amountMmk,
-          payment_method: payMethod,
-          transaction_ref: topupRef.trim() || null,
-          receipt_url: receiptUrl,
-          status: "pending_verification",
-        })
-        .select("*")
-        .single();
-      if (error || !created) throw new Error(error?.message || "Could not save the top-up.");
-      fetch("/api/telegram/notify", {
+      let topupWalletId = walletId;
+      if (user) {
+        const { data: synced } = await supabase.rpc("sync_user_coin_wallet", {
+          p_user_id: user.id,
+          p_fallback_wallet_id: walletId,
+        });
+        const syncedRow = Array.isArray(synced) ? synced[0] : synced;
+        topupWalletId = (syncedRow?.wallet_id as string | undefined) || walletId;
+        if (syncedRow?.wallet_id) {
+          window.localStorage.setItem(WALLET_STORAGE_KEY, syncedRow.wallet_id);
+          setWalletId(syncedRow.wallet_id);
+        }
+      }
+      const { data: sessionData } = await supabase.auth.getSession();
+      const response = await fetch("/api/topups", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ topupId: created.id }),
-      }).catch(() => undefined);
+        headers: {
+          "Content-Type": "application/json",
+          ...(sessionData.session?.access_token
+            ? { Authorization: `Bearer ${sessionData.session.access_token}` }
+            : {}),
+        },
+        body: JSON.stringify({
+          walletId: topupWalletId,
+          userName: topupName.trim(),
+          coins: pack.coins,
+          paymentMethod: payMethod,
+          transactionRef: topupRef.trim() || null,
+          receiptPath,
+        }),
+      });
+      const payload = (await response.json().catch(() => null)) as { error?: string } | null;
+      if (!response.ok) throw new Error(payload?.error || "Could not save the top-up.");
       setTopupRef("");
       setTopupFile(null);
       setTopupNotice("Receipt sent. Coins appear after admin approval.");

@@ -22,6 +22,28 @@ export function createUserClient(accessToken: string): SupabaseClient {
   );
 }
 
+export function createServiceClient(): SupabaseClient | null {
+  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY?.trim() ?? "";
+  if (!serviceKey) return null;
+  return createClient(supabaseUrl || "https://placeholder.supabase.co", serviceKey, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+}
+
+export function receiptObjectPath(receiptUrl: string): string | null {
+  const marker = "/tarot-receipts/";
+  const index = receiptUrl.indexOf(marker);
+  if (index >= 0) {
+    const path = decodeURIComponent(receiptUrl.slice(index + marker.length).split("?")[0] || "");
+    if (!path || path.includes("..") || path.includes("/")) return null;
+    return path;
+  }
+  if (!receiptUrl.includes("://") && receiptUrl.trim() && !receiptUrl.includes("..") && !receiptUrl.includes("/")) {
+    return receiptUrl.trim();
+  }
+  return null;
+}
+
 export type ReadingCategory = "love" | "education" | "business";
 export type PaymentMethod = "KBZPay" | "WavePay" | "AYA Pay";
 export type PaymentStatus = "pending_verification" | "verified" | "rejected";

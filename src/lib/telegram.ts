@@ -28,9 +28,8 @@ export async function telegramApi<T = unknown>(
 }
 
 export async function getAdminChatId(): Promise<string | null> {
-  if (process.env.TELEGRAM_ADMIN_CHAT_ID) {
-    return process.env.TELEGRAM_ADMIN_CHAT_ID;
-  }
+  const configured = process.env.TELEGRAM_ADMIN_CHAT_ID?.trim();
+  if (configured) return configured;
 
   const { data } = await supabase
     .from("tarot_settings")
@@ -41,15 +40,9 @@ export async function getAdminChatId(): Promise<string | null> {
   return data?.value ?? null;
 }
 
-export async function saveAdminChatId(chatId: string): Promise<void> {
-  await supabase.from("tarot_settings").upsert(
-    {
-      key: "telegram_admin_chat_id",
-      value: chatId,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: "key" }
-  );
+export async function isAdminChat(chatId: string): Promise<boolean> {
+  const adminChatId = await getAdminChatId();
+  return Boolean(adminChatId && adminChatId === chatId);
 }
 
 function escapeHtml(text: string): string {

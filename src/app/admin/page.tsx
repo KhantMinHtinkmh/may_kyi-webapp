@@ -144,9 +144,29 @@ export default function AdminPage() {
                 {topup.status} {topup.transaction_ref ? `· ${topup.transaction_ref}` : ""}
               </div>
               {topup.receipt_url ? (
-                <a href={topup.receipt_url} target="_blank" rel="noreferrer" className="step-my">
+                <button
+                  type="button"
+                  className="ghost-btn"
+                  onClick={async () => {
+                    const { data: sessionData } = await supabase.auth.getSession();
+                    const response = await fetch("/api/admin/receipt", {
+                      method: "POST",
+                      headers: {
+                        "Content-Type": "application/json",
+                        Authorization: `Bearer ${sessionData.session?.access_token ?? ""}`,
+                      },
+                      body: JSON.stringify({ receiptUrl: topup.receipt_url }),
+                    });
+                    const payload = (await response.json().catch(() => null)) as { url?: string; error?: string } | null;
+                    if (!response.ok || !payload?.url) {
+                      setActionError(payload?.error || "Could not open this receipt.");
+                      return;
+                    }
+                    window.open(payload.url, "_blank", "noopener,noreferrer");
+                  }}
+                >
                   View receipt
-                </a>
+                </button>
               ) : null}
             </div>
             <div style={{ display: "flex", gap: 8 }}>

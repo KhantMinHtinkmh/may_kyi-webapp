@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { supabase, type CoinTopupRecord, type TarotReadingRecord } from "@/lib/supabase";
+import { createServiceClient, type CoinTopupRecord, type TarotReadingRecord } from "@/lib/supabase";
 import {
   buildTopupVerifyKeyboard,
   buildVerifyKeyboard,
   formatPaymentMessage,
   formatTopupMessage,
-  saveAdminChatId,
+  isAdminChat,
   telegramApi,
 } from "@/lib/telegram";
 
@@ -26,13 +26,20 @@ interface TelegramUpdate {
   };
 }
 
+async function refuse(chatId: string, text: string) {
+  await telegramApi("sendMessage", { chat_id: chatId, text });
+}
+
 export async function POST(request: Request) {
-  const expectedSecret = process.env.TELEGRAM_WEBHOOK_SECRET;
-  if (expectedSecret) {
-    const incomingSecret = request.headers.get("x-telegram-bot-api-secret-token");
-    if (incomingSecret !== expectedSecret) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-    }
+  const expectedSecret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
+  const incomingSecret = request.headers.get("x-telegram-bot-api-secret-token");
+  if (!expectedSecret || incomingSecret !== expectedSecret) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const service = createServiceClient();
+  if (!service) {
+    return NextResponse.json({ error: "Payment review is not configured." }, { status: 503 });
   }
 
   let update: TelegramUpdate;
@@ -45,15 +52,18 @@ export async function POST(request: Request) {
   if (update.message?.text) {
     const chatId = String(update.message.chat.id);
     const text = update.message.text.trim();
+    const admin = await isAdminChat(chatId);
 
     if (text.startsWith("/start")) {
-      await saveAdminChatId(chatId);
+      if (!admin) {
+        await refuse(chatId, "This bot is only for the May Kyi admin.");
+        return NextResponse.json({ ok: true });
+      }
       await telegramApi("sendMessage", {
         chat_id: chatId,
         parse_mode: "HTML",
         text:
           `<b>May Kyi admin bot is linked.</b>\n\n` +
-          `Chat ID: <code>${chatId}</code>\n\n` +
           `New coin top-ups arrive here with the receipt. Tap Approve to credit the wallet.\n` +
           `Send <code>/pending</code> to list waiting payments.`,
       });
@@ -61,14 +71,19 @@ export async function POST(request: Request) {
     }
 
     if (text.startsWith("/pending")) {
+      if (!admin) {
+        await refuse(chatId, "This bot is only for the May Kyi admin.");
+        return NextResponse.json({ ok: true });
+      }
+
       const [{ data: topupData }, { data: readingData }] = await Promise.all([
-        supabase
+        service
           .from("coin_topups")
           .select("*")
           .eq("status", "pending_verification")
           .order("created_at", { ascending: false })
           .limit(5),
-        supabase
+        service
           .from("tarot_readings")
           .select("*")
           .eq("payment_status", "pending_verification")
@@ -108,6 +123,16 @@ export async function POST(request: Request) {
 
   if (update.callback_query?.data) {
     const cq = update.callback_query;
+    const chatId = cq.message ? String(cq.message.chat.id) : "";
+    if (!chatId || !(await isAdminChat(chatId))) {
+      await telegramApi("answerCallbackQuery", {
+        callback_query_id: cq.id,
+        text: "Only the admin can review payments.",
+        show_alert: true,
+      });
+      return NextResponse.json({ ok: true });
+    }
+
     const [action, entityId] = (cq.data ?? "").split(":");
 
     if ((action === "approve_topup" || action === "reject_topup") && entityId) {
@@ -115,7 +140,7 @@ export async function POST(request: Request) {
       let toastText = "";
 
       if (action === "approve_topup") {
-        const { data: pendingTopup } = await supabase
+        const { data: pendingTopup } = await service
           .from("coin_topups")
           .select("status")
           .eq("id", entityId)
@@ -129,7 +154,7 @@ export async function POST(request: Request) {
           return NextResponse.json({ ok: true });
         }
 
-        const { data, error } = await supabase.rpc("approve_coin_topup", { p_topup_id: entityId });
+        const { data, error } = await service.rpc("approve_coin_topup", { p_topup_id: entityId });
         const row = Array.isArray(data) ? data[0] : data;
         if (error || !row) {
           await telegramApi("answerCallbackQuery", {
@@ -144,7 +169,7 @@ export async function POST(request: Request) {
           `\n\nApproved (+${row.coins} coins)\n${row.wallet_id} · new balance: ${row.new_balance}`;
         toastText = `+${row.coins} coins added. Balance: ${row.new_balance}`;
       } else {
-        const { data, error } = await supabase
+        const { data, error } = await service
           .from("coin_topups")
           .update({ status: "rejected", updated_at: new Date().toISOString() })
           .eq("id", entityId)
@@ -168,11 +193,10 @@ export async function POST(request: Request) {
       await telegramApi("answerCallbackQuery", { callback_query_id: cq.id, text: toastText });
 
       if (cq.message) {
-        const chatId = cq.message.chat.id;
         const messageId = cq.message.message_id;
         if (cq.message.caption !== undefined) {
           await telegramApi("editMessageCaption", {
-            chat_id: chatId,
+            chat_id: cq.message.chat.id,
             message_id: messageId,
             caption: `${cq.message.caption}${statusBanner}`,
             parse_mode: "HTML",
@@ -180,7 +204,7 @@ export async function POST(request: Request) {
           });
         } else if (cq.message.text !== undefined) {
           await telegramApi("editMessageText", {
-            chat_id: chatId,
+            chat_id: cq.message.chat.id,
             message_id: messageId,
             text: `${cq.message.text}${statusBanner}`,
             parse_mode: "HTML",
@@ -193,7 +217,7 @@ export async function POST(request: Request) {
 
     if ((action === "approve" || action === "reject") && entityId) {
       const nextStatus = action === "approve" ? "verified" : "rejected";
-      const { data, error } = await supabase
+      const { data, error } = await service
         .from("tarot_readings")
         .update({ payment_status: nextStatus })
         .eq("id", entityId)

@@ -1,10 +1,14 @@
 import { NextResponse } from "next/server";
-import { supabase, type CoinTopupRecord, type TarotReadingRecord } from "@/lib/supabase";
+import { notifyAdminOfTopup } from "@/lib/payment-notify";
 import {
-  buildTopupVerifyKeyboard,
+  createServiceClient,
+  createUserClient,
+  type CoinTopupRecord,
+  type TarotReadingRecord,
+} from "@/lib/supabase";
+import {
   buildVerifyKeyboard,
   formatPaymentMessage,
-  formatTopupMessage,
   getAdminChatId,
   isTelegramConfigured,
   telegramApi,
@@ -12,9 +16,49 @@ import {
 
 export async function POST(request: Request) {
   try {
+    const authHeader = request.headers.get("authorization") ?? "";
+    const accessToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7) : "";
+    if (!accessToken) {
+      return NextResponse.json({ error: "Sign in to send a payment notice." }, { status: 401 });
+    }
+
+    const userClient = createUserClient(accessToken);
+    const { data: authData, error: authError } = await userClient.auth.getUser();
+    if (authError || !authData.user) {
+      return NextResponse.json({ error: "Sign in to send a payment notice." }, { status: 401 });
+    }
+
     const body = (await request.json()) as { readingId?: string; topupId?: string };
     if (!body.readingId && !body.topupId) {
       return NextResponse.json({ error: "readingId or topupId is required" }, { status: 400 });
+    }
+
+    const service = createServiceClient();
+    if (!service) {
+      return NextResponse.json({ sent: false, reason: "payment_review_not_configured" });
+    }
+
+    if (body.topupId) {
+      const { data, error } = await service.from("coin_topups").select("*").eq("id", body.topupId).maybeSingle();
+      if (error || !data) {
+        return NextResponse.json({ error: "Top-up not found" }, { status: 404 });
+      }
+
+      const topup = data as CoinTopupRecord;
+      const { data: wallet } = await service
+        .from("coin_wallets")
+        .select("user_id")
+        .eq("wallet_id", topup.wallet_id)
+        .maybeSingle();
+      if (!wallet?.user_id || wallet.user_id !== authData.user.id) {
+        return NextResponse.json({ error: "This top-up is not linked to the signed-in account." }, { status: 403 });
+      }
+      if (topup.status !== "pending_verification") {
+        return NextResponse.json({ sent: false, reason: "topup_not_pending" });
+      }
+
+      const result = await notifyAdminOfTopup(topup);
+      return NextResponse.json(result);
     }
 
     if (!isTelegramConfigured()) {
@@ -26,46 +70,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ sent: false, reason: "admin_not_linked_yet" });
     }
 
-    if (body.topupId) {
-      const { data, error } = await supabase.from("coin_topups").select("*").eq("id", body.topupId).maybeSingle();
-      if (error || !data) {
-        return NextResponse.json({ error: "Top-up not found" }, { status: 404 });
-      }
-
-      const topup = data as CoinTopupRecord;
-      if (topup.status !== "pending_verification") {
-        return NextResponse.json({ sent: false, reason: "topup_not_pending" });
-      }
-      const messageText = formatTopupMessage(topup);
-      const reply_markup = buildTopupVerifyKeyboard(topup.id, topup.coins);
-      const receiptUrl = topup.receipt_url
-        ? topup.receipt_url.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
-        : null;
-
-      if (topup.receipt_url) {
-        const photoRes = await telegramApi("sendPhoto", {
-          chat_id: adminChatId,
-          photo: topup.receipt_url,
-          caption: messageText,
-          parse_mode: "HTML",
-          reply_markup,
-        });
-        if (photoRes.ok) {
-          return NextResponse.json({ sent: true, type: "photo" });
-        }
-      }
-
-      const msgRes = await telegramApi("sendMessage", {
-        chat_id: adminChatId,
-        text: receiptUrl ? `${messageText}\n\nReceipt: ${receiptUrl}` : messageText,
-        parse_mode: "HTML",
-        reply_markup,
-      });
-
-      return NextResponse.json({ sent: msgRes.ok, description: msgRes.description });
-    }
-
-    const { data, error } = await supabase
+    const { data, error } = await service
       .from("tarot_readings")
       .select("*")
       .eq("id", body.readingId)
@@ -76,13 +81,15 @@ export async function POST(request: Request) {
     }
 
     const reading = data as TarotReadingRecord;
-    const messageText = formatPaymentMessage(reading);
-    const reply_markup = buildVerifyKeyboard(reading.id);
+    if (reading.user_id !== authData.user.id) {
+      return NextResponse.json({ error: "This reading is not linked to the signed-in account." }, { status: 403 });
+    }
+
     const msgRes = await telegramApi("sendMessage", {
       chat_id: adminChatId,
-      text: messageText,
+      text: formatPaymentMessage(reading),
       parse_mode: "HTML",
-      reply_markup,
+      reply_markup: buildVerifyKeyboard(reading.id),
     });
 
     return NextResponse.json({ sent: msgRes.ok, description: msgRes.description });
