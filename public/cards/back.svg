@@ -1,21 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 400" role="img" aria-label="Tarot card back">
-  <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#1a1230"/>
-      <stop offset="1" stop-color="#0c0a16"/>
-    </linearGradient>
-    <radialGradient id="glow" cx="50%" cy="42%" r="55%">
-      <stop offset="0" stop-color="#9d7cd8" stop-opacity="0.45"/>
-      <stop offset="1" stop-color="#9d7cd8" stop-opacity="0"/>
-    </radialGradient>
-  </defs>
-  <rect width="240" height="400" rx="16" fill="url(#bg)"/>
-  <rect x="10" y="10" width="220" height="380" rx="12" fill="none" stroke="#d4a574" stroke-width="2"/>
-  <rect x="18" y="18" width="204" height="364" rx="8" fill="none" stroke="#c4a7e7" stroke-opacity="0.45"/>
-  <circle cx="120" cy="200" r="78" fill="url(#glow)"/>
-  <circle cx="120" cy="200" r="54" fill="none" stroke="#d4a574" stroke-width="1.5"/>
-  <circle cx="120" cy="200" r="38" fill="none" stroke="#c4a7e7" stroke-width="1"/>
-  <path d="M120 154 L128 188 L164 188 L135 208 L146 242 L120 222 L94 242 L105 208 L76 188 L112 188 Z" fill="#d4a574" fill-opacity="0.9"/>
-  <circle cx="120" cy="58" r="4" fill="#c4a7e7"/>
-  <circle cx="120" cy="342" r="4" fill="#c4a7e7"/>
+  <rect width="240" height="400" rx="8" fill="#140f0d"/>
+  <rect x="8" y="8" width="224" height="384" rx="4" fill="none" stroke="#d4b06a" stroke-width="1.5"/>
+  <rect x="16" y="16" width="208" height="368" rx="2" fill="none" stroke="#b84332" stroke-width="1"/>
+  <path d="M28 48 H212 M28 352 H212" stroke="#d4b06a" stroke-width="0.8"/>
+  <path d="M120 78 L128 98 L120 118 L112 98 Z" fill="#d4b06a"/>
+  <path d="M120 282 L128 302 L120 322 L112 302 Z" fill="#d4b06a"/>
+  <circle cx="120" cy="200" r="62" fill="none" stroke="#d4b06a" stroke-width="1.2"/>
+  <circle cx="120" cy="200" r="46" fill="none" stroke="#b84332" stroke-width="1"/>
+  <path d="M120 158 C138 176 138 224 120 242 C102 224 102 176 120 158 Z" fill="none" stroke="#d4b06a" stroke-width="1.2"/>
+  <path d="M78 200 C96 182 144 182 162 200 C144 218 96 218 78 200 Z" fill="none" stroke="#d4b06a" stroke-width="1.2"/>
+  <circle cx="120" cy="200" r="7" fill="#b84332"/>
+  <path d="M40 40 H56 M40 40 V56 M200 40 H184 M200 40 V56 M40 360 H56 M40 360 V344 M200 360 H184 M200 360 V344" stroke="#d4b06a" stroke-width="1.2" fill="none"/>
 </svg>

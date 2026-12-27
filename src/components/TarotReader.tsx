@@ -523,7 +523,8 @@ export function TarotReader() {
       </div>
 
       <header className="hero">
-        <h1>✦ TAROT READING ✦</h1>
+        <p className="hero-kicker">May Kyi · မေကြည်</p>
+        <h1>Tarot reading</h1>
         <p>Reveal your path through the cards</p>
         {!user ? <div className="welcome-offer">New accounts get 30 free coins. / အကောင့်အသစ်အတွက် ဒင်္ဂါး ၃၀ အခမဲ့</div> : null}
         {welcomeNotice ? <div className="notice">{welcomeNotice}</div> : null}

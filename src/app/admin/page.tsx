@@ -114,7 +114,7 @@ export default function AdminPage() {
           <Link href="/" className="step-my">
             ← Tarot Reading
           </Link>
-          <h1 style={{ fontFamily: "Cinzel, serif", color: "var(--gold)", marginTop: 8 }}>Admin</h1>
+          <h1 className="admin-title">Admin</h1>
           <p className="step-my">{adminEmail}</p>
         </div>
         <button
