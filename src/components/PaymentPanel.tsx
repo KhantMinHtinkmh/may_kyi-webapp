@@ -91,8 +91,8 @@ export function PaymentPanel({
           accept="image/png,image/jpeg,image/webp"
           style={{
             color: "var(--text)",
-            background: "rgba(0,0,0,0.28)",
-            colorScheme: "dark",
+            background: "#f7fbfb",
+            colorScheme: "light",
           }}
           onChange={(e) => {
             const next = e.target.files?.[0] ?? null;
